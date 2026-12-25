@@ -1,7 +1,11 @@
 
 const pool = require('../config/db');
 
-// Get all active smartphone listings
+const fs = require('fs');
+const path = require('path');
+
+
+// Get all active smartphone listings, including images
 const getAllListings = async (req, res) => {
     try {
         const result = await pool.query(`
@@ -24,9 +28,26 @@ const getAllListings = async (req, res) => {
             ORDER BY l.created_at DESC
         `);
 
+        const listingsWithImages = await Promise.all(
+            result.rows.map(async (listing) => {
+                const imageResult = await pool.query(
+                    `SELECT image_id, image_url
+                     FROM listing_images
+                     WHERE listing_id = $1
+                     ORDER BY image_id ASC`,
+                    [listing.listing_id]
+                );
+
+                return {
+                    ...listing,
+                    images: imageResult.rows
+                };
+            })
+        );
+
         return res.status(200).json({
-            count: result.rows.length,
-            listings: result.rows
+            count: listingsWithImages.length,
+            listings: listingsWithImages
         });
 
     } catch (error) {
@@ -39,7 +60,8 @@ const getAllListings = async (req, res) => {
 };
 
 
-// Get one active listing by ID
+
+// Get one active listing by ID, including images
 const getListingById = async (req, res) => {
     try {
         const { id } = req.params;
@@ -64,8 +86,20 @@ const getListingById = async (req, res) => {
             });
         }
 
+        // Get images belonging to this listing
+        const imageResult = await pool.query(
+            `SELECT image_id, image_url
+             FROM listing_images
+             WHERE listing_id = $1
+             ORDER BY image_id ASC`,
+            [id]
+        );
+
         return res.status(200).json({
-            listing: result.rows[0]
+            listing: {
+                ...result.rows[0],
+                images: imageResult.rows
+            }
         });
 
     } catch (error) {
@@ -163,7 +197,7 @@ const createListing = async (req, res) => {
 };
 
 
-// Get all listings created by the logged-in seller
+ // Get all listings created by the logged-in seller, including images
 const getMyListings = async (req, res) => {
     try {
         const sellerId = req.user.id;
@@ -189,9 +223,26 @@ const getMyListings = async (req, res) => {
             ORDER BY l.created_at DESC
         `, [sellerId]);
 
+        const listingsWithImages = await Promise.all(
+            result.rows.map(async (listing) => {
+                const imageResult = await pool.query(
+                    `SELECT image_id, image_url
+                     FROM listing_images
+                     WHERE listing_id = $1
+                     ORDER BY image_id ASC`,
+                    [listing.listing_id]
+                );
+
+                return {
+                    ...listing,
+                    images: imageResult.rows
+                };
+            })
+        );
+
         return res.status(200).json({
-            count: result.rows.length,
-            listings: result.rows
+            count: listingsWithImages.length,
+            listings: listingsWithImages
         });
 
     } catch (error) {
@@ -202,6 +253,7 @@ const getMyListings = async (req, res) => {
         });
     }
 };
+
 
 
 // Update a smartphone listing (Owner seller only)
@@ -365,6 +417,139 @@ const deleteListing = async (req, res) => {
 };
 
 
+// Upload images for a smartphone listing
+const uploadListingImages = async (req, res) => {
+    const uploadedFiles = req.files || [];
+
+    try {
+        if (uploadedFiles.length === 0) {
+            return res.status(400).json({
+                message: 'Please select at least one image.'
+            });
+        }
+
+        const client = await pool.connect();
+
+        try {
+            await client.query('BEGIN');
+
+            const imageUrls = [];
+
+            for (const file of uploadedFiles) {
+                const imageUrl = `/uploads/listings/${file.filename}`;
+
+                const result = await client.query(
+                    `INSERT INTO listing_images (listing_id, image_url)
+                     VALUES ($1, $2)
+                     RETURNING image_id, listing_id, image_url`,
+                    [req.params.id, imageUrl]
+                );
+
+                imageUrls.push(result.rows[0]);
+            }
+
+            await client.query('COMMIT');
+
+            return res.status(201).json({
+                message: 'Listing images uploaded successfully.',
+                count: imageUrls.length,
+                images: imageUrls
+            });
+
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+
+    } catch (error) {
+        // Remove uploaded files if database saving fails
+        for (const file of uploadedFiles) {
+            fs.unlink(file.path, (unlinkError) => {
+                if (unlinkError) {
+                    console.error('File cleanup error:', unlinkError);
+                }
+            });
+        }
+
+        console.error('Upload listing images error:', error);
+
+        return res.status(500).json({
+            message: 'Failed to upload listing images.'
+        });
+    }
+};
+
+
+ // Delete an image from a smartphone listing
+const deleteListingImage = async (req, res) => {
+    try {
+        const { id, imageId } = req.params;
+
+        // Validate image ID
+        if (!/^\d+$/.test(imageId) || Number(imageId) <= 0) {
+            return res.status(400).json({
+                message: 'Invalid image ID.'
+            });
+        }
+
+        // Find image belonging to this listing
+        const result = await pool.query(
+            `SELECT image_id, image_url
+             FROM listing_images
+             WHERE image_id = $1
+             AND listing_id = $2`,
+            [imageId, id]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                message: 'Image not found.'
+            });
+        }
+
+        const image = result.rows[0];
+
+        // Delete image record from database
+        await pool.query(
+            `DELETE FROM listing_images
+             WHERE image_id = $1
+             AND listing_id = $2`,
+            [imageId, id]
+        );
+
+        // Remove image file from uploads folder
+        const filename = path.basename(image.image_url);
+        const filePath = path.join(
+            __dirname,
+            '../../uploads/listings',
+            filename
+        );
+
+        try {
+            await fs.promises.unlink(filePath);
+        } catch (fileError) {
+            if (fileError.code !== 'ENOENT') {
+                console.error('Image file deletion error:', fileError);
+            }
+        }
+
+        return res.status(200).json({
+            message: 'Listing image deleted successfully.',
+            image_id: image.image_id
+        });
+
+    } catch (error) {
+        console.error('Delete listing image error:', error);
+
+        return res.status(500).json({
+            message: 'Failed to delete listing image.'
+        });
+    }
+};
+
+
 // Search and filter smartphone listings
 const searchListings = async (req, res) => {
     try {
@@ -519,5 +704,7 @@ module.exports = {
     getMyListings,
     updateListing,
     deleteListing,
-    searchListings
+    searchListings,
+    uploadListingImages,
+    deleteListingImage
 };
