@@ -103,7 +103,85 @@ const getAllReports = async (req, res) => {
 };
 
 
+// Update report status (Admin only)
+const updateReportStatus = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { status } = req.body;
+
+        const allowedStatuses = ['pending', 'reviewed', 'resolved'];
+
+        if (!allowedStatuses.includes(status)) {
+            return res.status(400).json({
+                message: 'Invalid status. Use pending, reviewed, or resolved.'
+            });
+        }
+
+        const result = await pool.query(
+            `UPDATE reports
+             SET status = $1
+             WHERE report_id = $2
+             RETURNING *`,
+            [status, id]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                message: 'Report not found.'
+            });
+        }
+
+        return res.status(200).json({
+            message: 'Report status updated successfully.',
+            report: result.rows[0]
+        });
+
+    } catch (error) {
+        console.error('Update report status error:', error);
+
+        return res.status(500).json({
+            message: 'Failed to update report status.'
+        });
+    }
+};
+
+
+// Delete report (Admin only)
+const deleteReport = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        const result = await pool.query(
+            `DELETE FROM reports
+             WHERE report_id = $1
+             RETURNING *`,
+            [id]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                message: 'Report not found.'
+            });
+        }
+
+        return res.status(200).json({
+            message: 'Report deleted successfully.',
+            report: result.rows[0]
+        });
+
+    } catch (error) {
+        console.error('Delete report error:', error);
+
+        return res.status(500).json({
+            message: 'Failed to delete report.'
+        });
+    }
+};
+
+
 module.exports = {
     createReport,
-    getAllReports
+    getAllReports,
+    updateReportStatus,
+    deleteReport
 };

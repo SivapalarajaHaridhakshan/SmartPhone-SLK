@@ -8,21 +8,50 @@ const registerUser = async (req, res) => {
     try {
         const { full_name, email, password, phone } = req.body;
 
-        if (!full_name || !email || !password) {
+        // Required field validation
+        if (
+            typeof full_name !== 'string' ||
+            typeof email !== 'string' ||
+            typeof password !== 'string' ||
+            !full_name.trim() ||
+            !email.trim() ||
+            !password
+        ) {
             return res.status(400).json({
                 message: 'Name, email and password are required.'
             });
         }
 
+        const cleanName = full_name.trim();
+        const cleanEmail = email.trim().toLowerCase();
+
+        // Name validation
+        if (cleanName.length < 2 || cleanName.length > 100) {
+            return res.status(400).json({
+                message: 'Name must contain 2 to 100 characters.'
+            });
+        }
+
+        // Email validation
+        const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+        if (!emailPattern.test(cleanEmail)) {
+            return res.status(400).json({
+                message: 'Please enter a valid email address.'
+            });
+        }
+
+        // Password validation
         if (password.length < 8) {
             return res.status(400).json({
                 message: 'Password must be at least 8 characters.'
             });
         }
 
+        // Check duplicate email
         const existingUser = await pool.query(
             'SELECT user_id FROM users WHERE email = $1',
-            [email]
+            [cleanEmail]
         );
 
         if (existingUser.rows.length > 0) {
@@ -31,14 +60,16 @@ const registerUser = async (req, res) => {
             });
         }
 
+        // Hash password
         const hashedPassword = await bcrypt.hash(password, 10);
 
+        // Insert new user
         const result = await pool.query(
             `INSERT INTO users
             (full_name, email, password_hash, phone)
             VALUES ($1, $2, $3, $4)
             RETURNING user_id, full_name, email, phone, role`,
-            [full_name, email, hashedPassword, phone || null]
+            [cleanName, cleanEmail, hashedPassword, phone || null]
         );
 
         return res.status(201).json({
@@ -60,15 +91,33 @@ const loginUser = async (req, res) => {
     try {
         const { email, password } = req.body;
 
-        if (!email || !password) {
+        // Required field validation
+        if (
+            typeof email !== 'string' ||
+            typeof password !== 'string' ||
+            !email.trim() ||
+            !password
+        ) {
             return res.status(400).json({
                 message: 'Email and password are required.'
             });
         }
 
+        const cleanEmail = email.trim().toLowerCase();
+
+        // Email validation
+        const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+        if (!emailPattern.test(cleanEmail)) {
+            return res.status(400).json({
+                message: 'Please enter a valid email address.'
+            });
+        }
+
+        // Find user
         const result = await pool.query(
             'SELECT * FROM users WHERE email = $1',
-            [email]
+            [cleanEmail]
         );
 
         if (result.rows.length === 0) {
@@ -79,6 +128,7 @@ const loginUser = async (req, res) => {
 
         const user = result.rows[0];
 
+        // Compare password
         const isMatch = await bcrypt.compare(
             password,
             user.password_hash
@@ -90,6 +140,12 @@ const loginUser = async (req, res) => {
             });
         }
 
+        // Check JWT secret
+        if (!process.env.JWT_SECRET) {
+            throw new Error('JWT_SECRET is not configured.');
+        }
+
+        // Generate JWT token
         const token = jwt.sign(
             {
                 id: user.user_id,

@@ -113,6 +113,7 @@ const getListingById = async (req, res) => {
 
 
 // Create a new smartphone listing (Seller only)
+
 const createListing = async (req, res) => {
     try {
         const {
@@ -125,20 +126,35 @@ const createListing = async (req, res) => {
 
         // Validate required fields
         if (
-            !smartphone_id ||
-            !asking_price ||
+            smartphone_id === undefined ||
+            asking_price === undefined ||
             !condition ||
-            !location
+            typeof location !== 'string' ||
+            !location.trim()
         ) {
             return res.status(400).json({
                 message: 'Smartphone ID, price, condition and location are required.'
             });
         }
 
+        // Validate smartphone ID
+        if (
+            !/^\d+$/.test(String(smartphone_id)) ||
+            Number(smartphone_id) <= 0
+        ) {
+            return res.status(400).json({
+                message: 'Invalid smartphone ID.'
+            });
+        }
+
         // Validate price
         if (
-            Number(asking_price) <= 0 ||
-            !Number.isFinite(Number(asking_price))
+            asking_price === null ||
+            typeof asking_price === 'boolean' ||
+            typeof asking_price === 'object' ||
+            String(asking_price).trim() === '' ||
+            !Number.isFinite(Number(asking_price)) ||
+            Number(asking_price) <= 0
         ) {
             return res.status(400).json({
                 message: 'Asking price must be a valid positive number.'
@@ -151,6 +167,29 @@ const createListing = async (req, res) => {
         if (!allowedConditions.includes(condition)) {
             return res.status(400).json({
                 message: 'Invalid smartphone condition.'
+            });
+        }
+
+        // Validate description
+        if (
+            description !== undefined &&
+            description !== null &&
+            (
+                typeof description !== 'string' ||
+                description.length > 2000
+            )
+        ) {
+            return res.status(400).json({
+                message: 'Description must be text with a maximum of 2000 characters.'
+            });
+        }
+
+        // Validate location
+        const cleanLocation = location.trim();
+
+        if (cleanLocation.length > 150) {
+            return res.status(400).json({
+                message: 'Location cannot exceed 150 characters.'
             });
         }
 
@@ -175,10 +214,10 @@ const createListing = async (req, res) => {
             [
                 req.user.id,
                 smartphone_id,
-                asking_price,
+                Number(asking_price),
                 condition,
-                description || null,
-                location
+                description ? description.trim() || null : null,
+                cleanLocation
             ]
         );
 
@@ -195,6 +234,7 @@ const createListing = async (req, res) => {
         });
     }
 };
+
 
 
  // Get all listings created by the logged-in seller, including images
@@ -280,10 +320,11 @@ const updateListing = async (req, res) => {
 
         // Validate required fields
         if (
-            !smartphone_id ||
+            smartphone_id === undefined ||
             asking_price === undefined ||
             !condition ||
-            !location
+            typeof location !== 'string' ||
+            !location.trim()
         ) {
             return res.status(400).json({
                 message: 'Smartphone ID, price, condition and location are required.'
@@ -302,8 +343,12 @@ const updateListing = async (req, res) => {
 
         // Validate price
         if (
-            Number(asking_price) <= 0 ||
-            !Number.isFinite(Number(asking_price))
+            asking_price === null ||
+            typeof asking_price === 'boolean' ||
+            typeof asking_price === 'object' ||
+            String(asking_price).trim() === '' ||
+            !Number.isFinite(Number(asking_price)) ||
+            Number(asking_price) <= 0
         ) {
             return res.status(400).json({
                 message: 'Asking price must be a valid positive number.'
@@ -313,9 +358,35 @@ const updateListing = async (req, res) => {
         // Validate condition
         const allowedConditions = ['Like New', 'Good', 'Fair', 'Poor'];
 
-        if (!allowedConditions.includes(condition)) {
+        if (
+            typeof condition !== 'string' ||
+            !allowedConditions.includes(condition)
+        ) {
             return res.status(400).json({
                 message: 'Invalid smartphone condition.'
+            });
+        }
+
+        // Validate description
+        if (
+            description !== undefined &&
+            description !== null &&
+            (
+                typeof description !== 'string' ||
+                description.length > 2000
+            )
+        ) {
+            return res.status(400).json({
+                message: 'Description must be text with a maximum of 2000 characters.'
+            });
+        }
+
+        // Validate location
+        const cleanLocation = location.trim();
+
+        if (cleanLocation.length > 150) {
+            return res.status(400).json({
+                message: 'Location cannot exceed 150 characters.'
             });
         }
 
@@ -344,10 +415,10 @@ const updateListing = async (req, res) => {
              RETURNING *`,
             [
                 smartphone_id,
-                asking_price,
+                Number(asking_price),
                 condition,
-                description || null,
-                location,
+                description ? description.trim() || null : null,
+                cleanLocation,
                 id,
                 sellerId
             ]
@@ -372,6 +443,7 @@ const updateListing = async (req, res) => {
         });
     }
 };
+
 
 
 // Delete a smartphone listing (Owner seller only)

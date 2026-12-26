@@ -42,6 +42,36 @@ app.get('/', (req, res) => {
 // Server
 const PORT = process.env.PORT || 5000;
 
+
+// Centralized error handling
+app.use((err, req, res, next) => {
+    console.error('API Error:', err.message);
+
+  if (err.name === 'MulterError') {
+    return res.status(400).json({
+        message:
+            err.code === 'LIMIT_FILE_SIZE'
+                ? 'Each image must be 5 MB or smaller.'
+                : ['LIMIT_FILE_COUNT', 'LIMIT_UNEXPECTED_FILE'].includes(err.code)
+                    ? 'You can upload a maximum of 5 images.'
+                    : 'Image upload failed.'
+    });
+}
+
+    if (
+        err.message === 'Only JPG, JPEG, PNG and WEBP images are allowed.'
+    ) {
+        return res.status(400).json({
+            message: err.message
+        });
+    }
+
+    return res.status(500).json({
+        message: 'Internal server error.'
+    });
+});
+
+
 app.listen(PORT, () => {
     console.log(`SmartPhone-SLK server running on port ${PORT}`);
 });
